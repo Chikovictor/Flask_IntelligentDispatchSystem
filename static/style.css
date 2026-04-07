@@ -1,0 +1,74 @@
+body {
+  background: #f4f7fb;
+  font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+}
+
+.brand-title {
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+.card-metric {
+  border: none;
+  border-radius: 12px;
+  box-shadow: 0 3px 14px rgba(15, 23, 42, 0.08);
+}
+
+.metric-title {
+  font-size: 0.86rem;
+  color: #5f6b7a;
+}
+
+.metric-value {
+  font-size: 1.55rem;
+  font-weight: 700;
+  color: #0b3d60;
+}
+
+#map {
+  height: 520px;
+  border-radius: 12px;
+  border: 1px solid #d8dee8;
+}
+
+.feed-container {
+  max-height: 520px;
+  overflow-y: auto;
+}
+
+.feed-item {
+  border-left: 4px solid #0d6efd;
+  background: #fff;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+
+.feed-item small {
+  color: #6c757d;
+}
+
+.status-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+}
+
+.status-idle {
+  background: #d1e7dd;
+  color: #0f5132;
+}
+
+.status-busy {
+  background: #f8d7da;
+  color: #842029;
+}
+
+.nav-role {
+  margin-right: 10px;
+}
+
+.small-note {
+  color: #64748b;
+  font-size: 0.86rem;
+}

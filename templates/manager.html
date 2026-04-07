@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Manager Dashboard | Mombasa Dispatch AI</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <nav class="navbar navbar-expand-lg bg-white border-bottom mb-3">
+    <div class="container-fluid">
+      <span class="navbar-brand brand-title">Mombasa Intelligent Dispatch</span>
+      <div class="d-flex">
+        <a class="btn btn-primary btn-sm nav-role" href="/manager">Manager</a>
+        <a class="btn btn-outline-secondary btn-sm nav-role" href="/driver">Driver</a>
+        <a class="btn btn-outline-success btn-sm" href="/passenger">Passenger</a>
+      </div>
+    </div>
+  </nav>
+
+  <div class="container-fluid px-4 pb-4">
+    <div class="row g-3 mb-3">
+      <div class="col-md-3"><div class="card card-metric p-3"><div class="metric-title">Active Idle Vehicles</div><div id="mIdle" class="metric-value">0</div></div></div>
+      <div class="col-md-3"><div class="card card-metric p-3"><div class="metric-title">Average Waiting Time</div><div id="mWait" class="metric-value">0 min</div></div></div>
+      <div class="col-md-3"><div class="card card-metric p-3"><div class="metric-title">Total Dispatches</div><div id="mDispatch" class="metric-value">0</div></div></div>
+      <div class="col-md-3"><div class="card card-metric p-3"><div class="metric-title">Fuel Efficiency vs Baseline</div><div id="mFuel" class="metric-value">0%</div></div></div>
+    </div>
+
+    <div class="card card-metric p-3 mb-3">
+      <div class="row g-2 align-items-end">
+        <div class="col-md-2">
+          <label class="form-label mb-1">System Mode</label>
+          <select id="modeSelect" class="form-select form-select-sm">
+            <option value="ai">Current AI System</option>
+            <option value="baseline">Baseline (nearest only)</option>
+          </select>
+        </div>
+        <div class="col-md-1 d-grid"><button id="btnSetMode" class="btn btn-sm btn-outline-dark">Apply</button></div>
+        <div class="col-md-1 d-grid"><button id="btnRandom" class="btn btn-sm btn-outline-primary">Random Passenger</button></div>
+        <div class="col-md-1 d-grid"><button id="btnReposition" class="btn btn-sm btn-warning">ML Reposition</button></div>
+        <div class="col-md-2 d-grid"><button id="btnUpdateML" class="btn btn-sm btn-outline-info">Update ML from Requests</button></div>
+        <div class="col-md-1 d-grid"><button id="btnReset" class="btn btn-sm btn-outline-danger">Reset</button></div>
+        <div class="col-md-1">
+          <label class="form-label mb-1">Hour</label>
+          <input id="hourInput" type="number" min="0" max="23" class="form-control form-control-sm" value="8">
+        </div>
+        <div class="col-md-1 d-grid"><button id="btnToggleHeat" class="btn btn-sm btn-outline-secondary">Heatmap</button></div>
+        <div class="col-md-1 d-grid"><button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#rulesModal">Show Rules</button></div>
+        <div class="col-md-1 d-grid"><button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#astarModal">A* Test</button></div>
+      </div>
+      <hr>
+      <div class="row g-2 align-items-end">
+        <div class="col-md-2">
+          <label class="form-label mb-1">Hotspot Hour</label>
+          <input id="hotspotHour" type="number" min="0" max="23" class="form-control form-control-sm" value="15">
+        </div>
+        <div class="col-md-4">
+          <label class="form-label mb-1">Hotspot Zone</label>
+          <select id="hotspotZone" class="form-select form-select-sm">
+            {% for z in zones %}<option value="{{ z.id }}">{{ z.name }} ({{ z.id }})</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-md-3 d-grid"><button id="btnSetHotspot" class="btn btn-sm btn-success">Add Hotspot & Retrain ML</button></div>
+        <div class="col-md-3 small-note">
+          AI Avg Wait: <span id="aiWait">0</span> |
+          Baseline Avg Wait: <span id="bWait">0</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="row g-3">
+      <div class="col-lg-8">
+        <div class="card card-metric p-3">
+          <h5 class="mb-2">Live Mombasa Network</h5>
+          <div id="map"></div>
+          <div class="small-note mt-2">Green=idle, Red=busy, Orange=repositioning. Blue=active passenger pickup.</div>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="card card-metric p-3 mb-3">
+          <h6>Dispatch Feed</h6>
+          <div id="feedBox" class="feed-container"></div>
+        </div>
+        <div class="card card-metric p-3">
+          <h6>Active Requests</h6>
+          <div class="table-responsive">
+            <table class="table table-sm">
+              <thead><tr><th>ID</th><th>Pickup</th><th>Vehicle</th><th>ETA</th></tr></thead>
+              <tbody id="activeBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal fade" id="rulesModal" tabindex="-1">
+    <div class="modal-dialog"><div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title">Current Rule Engine</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <ol class="mb-0">
+          <li>Consider only idle vehicles.</li>
+          <li>Compute A* distance to passenger pickup.</li>
+          <li>If distance ≤ 3, assign high priority.</li>
+          <li>Else assign lower priority inversely proportional to distance.</li>
+          <li>Break ties by vehicle ID.</li>
+        </ol>
+      </div>
+    </div></div>
+  </div>
+
+  <div class="modal fade" id="astarModal" tabindex="-1">
+    <div class="modal-dialog"><div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title">A* Path Test</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <div class="row g-2">
+          <div class="col-6">
+            <label class="form-label">Start Zone</label>
+            <select id="astarStart" class="form-select form-select-sm">{% for z in zones %}<option value="{{ z.id }}">{{ z.name }} ({{ z.id }})</option>{% endfor %}</select>
+          </div>
+          <div class="col-6">
+            <label class="form-label">End Zone</label>
+            <select id="astarEnd" class="form-select form-select-sm">{% for z in zones %}<option value="{{ z.id }}">{{ z.name }} ({{ z.id }})</option>{% endfor %}</select>
+          </div>
+        </div>
+        <div class="d-grid mt-3"><button id="btnRunAstar" class="btn btn-sm btn-primary">Run A*</button></div>
+        <div id="astarResult" class="small-note mt-2"></div>
+      </div>
+    </div></div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    let showHeat = true;
+    const map = L.map('map').setView([-4.02, 39.70], 12);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+
+    const gridLayer = L.layerGroup().addTo(map);
+    const vehicleLayer = L.layerGroup().addTo(map);
+    const requestLayer = L.layerGroup().addTo(map);
+    const heatLayer = L.layerGroup().addTo(map);
+    const pathLayer = L.layerGroup().addTo(map);
+    let gridReady = false;
+
+    function badge(status) {
+      if (status === 'idle') return '<span class="status-pill status-idle">idle</span>';
+      if (status === 'repositioning') return '<span class="status-pill" style="background:#ffe8cc;color:#8a4b00;">repositioning</span>';
+      return '<span class="status-pill status-busy">busy</span>';
+    }
+
+    function drawGrid(zones) {
+      if (gridReady) return;
+      zones.forEach(z => {
+        L.circleMarker([z.lat, z.lon], { radius: 2.5, color: '#c7cfdb', fillColor: '#c7cfdb', fillOpacity: 0.6, weight: 1 })
+          .bindTooltip(`${z.name} (${z.id})`)
+          .addTo(gridLayer);
+      });
+      gridReady = true;
+    }
+
+    function renderMap(state) {
+      drawGrid(state.zones);
+      vehicleLayer.clearLayers();
+      requestLayer.clearLayers();
+      heatLayer.clearLayers();
+      pathLayer.clearLayers();
+
+      if (showHeat) {
+        state.predicted_zones.forEach(z => {
+          L.circleMarker([z.lat, z.lon], { radius: 11, color: '#dc3545', fillColor: '#dc3545', fillOpacity: 0.22, weight: 1 })
+            .bindPopup(`Predicted demand: ${z.name}`)
+            .addTo(heatLayer);
+        });
+      }
+
+      state.paths.forEach(p => {
+        L.polyline(p.latlng, { color: p.kind === 'astar_test' ? '#0d6efd' : '#17a2b8', weight: 4, opacity: 0.75 }).addTo(pathLayer);
+      });
+
+      state.vehicles.forEach(v => {
+        let color = '#dc3545';
+        if (v.status === 'idle') color = '#28a745';
+        if (v.status === 'repositioning') color = '#fd7e14';
+        L.circleMarker([v.lat, v.lon], { radius: 8, color, fillColor: color, fillOpacity: 0.95, weight: 2 })
+          .bindPopup(`<strong>${v.name}</strong><br>Status: ${v.status}<br>${v.location_name}`)
+          .addTo(vehicleLayer);
+      });
+
+      state.active_requests.forEach(r => {
+        L.marker([r.pickup_lat, r.pickup_lon]).bindPopup(`Req #${r.id}: ${r.pickup_name}`).addTo(requestLayer);
+      });
+    }
+
+    function renderMetrics(m) {
+      document.getElementById('mIdle').textContent = m.active_idle_vehicles;
+      document.getElementById('mWait').textContent = `${m.avg_wait_time} min`;
+      document.getElementById('mDispatch').textContent = m.total_dispatches;
+      document.getElementById('mFuel').textContent = `${m.fuel_efficiency}%`;
+      document.getElementById('aiWait').textContent = m.ai_avg_wait;
+      document.getElementById('bWait').textContent = m.baseline_avg_wait;
+      document.getElementById('modeSelect').value = m.mode;
+    }
+
+    function renderFeed(feed) {
+      const box = document.getElementById('feedBox');
+      box.innerHTML = '';
+      feed.slice(0, 40).forEach(f => {
+        const div = document.createElement('div');
+        div.className = 'feed-item';
+        div.innerHTML = `<small>[${f.time}] ${f.event_type}</small><div>${f.message}</div>`;
+        box.appendChild(div);
+      });
+    }
+
+    function renderActive(rows) {
+      const body = document.getElementById('activeBody');
+      body.innerHTML = '';
+      rows.forEach(r => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>#${r.id}</td><td>${r.pickup_name}</td><td>${r.vehicle_name}</td><td>${r.eta}</td>`;
+        body.appendChild(tr);
+      });
+    }
+
+    async function refreshState() {
+      const hour = parseInt(document.getElementById('hourInput').value || '8', 10);
+      const res = await fetch(`/api/state?hour=${hour}`);
+      const state = await res.json();
+      renderMetrics(state.metrics);
+      renderFeed(state.feed);
+      renderActive(state.active_requests);
+      renderMap(state);
+    }
+
+    async function postJSON(url, payload = {}) {
+      return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    }
+
+    document.getElementById('btnSetMode').addEventListener('click', async () => {
+      await postJSON('/api/set_mode', { mode: document.getElementById('modeSelect').value });
+      await refreshState();
+    });
+    document.getElementById('btnRandom').addEventListener('click', async () => { await postJSON('/api/generate_random_passenger'); await refreshState(); });
+    document.getElementById('btnReposition').addEventListener('click', async () => { await postJSON('/api/reposition_now', { hour: parseInt(document.getElementById('hourInput').value || '8', 10) }); await refreshState(); });
+    document.getElementById('btnUpdateML').addEventListener('click', async () => { await postJSON('/api/update_ml_from_requests'); await refreshState(); });
+    document.getElementById('btnReset').addEventListener('click', async () => { await postJSON('/api/reset_system'); await refreshState(); });
+    document.getElementById('btnSetHotspot').addEventListener('click', async () => {
+      await postJSON('/api/set_hotspot', {
+        hour: parseInt(document.getElementById('hotspotHour').value || '15', 10),
+        zone_id: parseInt(document.getElementById('hotspotZone').value, 10)
+      });
+      await refreshState();
+    });
+    document.getElementById('btnToggleHeat').addEventListener('click', () => { showHeat = !showHeat; refreshState(); });
+    document.getElementById('btnRunAstar').addEventListener('click', async () => {
+      const res = await postJSON('/api/astar_test', {
+        start_zone_id: parseInt(document.getElementById('astarStart').value, 10),
+        end_zone_id: parseInt(document.getElementById('astarEnd').value, 10)
+      });
+      const body = await res.json();
+      if (body.success) {
+        document.getElementById('astarResult').textContent = `Distance: ${body.distance}. Path: ${body.path.join(' -> ')}`;
+      }
+      await refreshState();
+    });
+
+    refreshState();
+    setInterval(refreshState, 2000);
+  </script>
+</body>
+</html>

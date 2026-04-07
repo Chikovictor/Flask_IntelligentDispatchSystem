@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Passenger Interface | Mombasa Dispatch AI</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <nav class="navbar navbar-expand-lg bg-white border-bottom mb-3">
+    <div class="container-fluid">
+      <span class="navbar-brand brand-title">Passenger Ride Request</span>
+      <div class="d-flex">
+        <a class="btn btn-outline-primary btn-sm nav-role" href="/manager">Manager</a>
+        <a class="btn btn-outline-secondary btn-sm nav-role" href="/driver">Driver</a>
+        <a class="btn btn-success btn-sm" href="/passenger">Passenger</a>
+      </div>
+    </div>
+  </nav>
+
+  <div class="container-fluid px-4 pb-4">
+    <div class="row g-3">
+      <div class="col-lg-4">
+        <div class="card card-metric p-3">
+          <h5>Request a Matatu/Boda</h5>
+          <form id="requestForm">
+            <div class="mb-2">
+              <label class="form-label">Your Name</label>
+              <input id="passengerName" class="form-control" value="Passenger" />
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Pickup Zone</label>
+              <select id="pickupZone" class="form-select">
+                {% for z in zones %}
+                <option value="{{ z.id }}">{{ z.name }} ({{ z.id }})</option>
+                {% endfor %}
+              </select>
+            </div>
+            <button class="btn btn-success w-100" type="submit">Request Ride</button>
+          </form>
+          <div id="requestStatusBox" class="mt-3"></div>
+        </div>
+      </div>
+
+      <div class="col-lg-8">
+        <div class="card card-metric p-3">
+          <h5>Live Tracking</h5>
+          <div id="map"></div>
+          <div class="small-note mt-2">Blue marker = your pickup zone. Vehicle marker updates live until trip completes.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    let activeRequestId = null;
+    let trackedVehicleId = null;
+    let trackedPickup = null;
+
+    const map = L.map('map').setView([-4.02, 39.70], 12);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+    const gridLayer = L.layerGroup().addTo(map);
+    const vehicleLayer = L.layerGroup().addTo(map);
+    const pickupLayer = L.layerGroup().addTo(map);
+    let gridReady = false;
+
+    function drawGrid(zones) {
+      if (gridReady) return;
+      zones.forEach(z => {
+        L.circleMarker([z.lat, z.lon], { radius: 2.5, color: '#c7cfdb', fillColor: '#c7cfdb', fillOpacity: 0.6 }).addTo(gridLayer);
+      });
+      gridReady = true;
+    }
+
+    function renderState(state) {
+      drawGrid(state.zones);
+      vehicleLayer.clearLayers();
+      pickupLayer.clearLayers();
+
+      state.vehicles.forEach(v => {
+        const color = (trackedVehicleId !== null && v.id === trackedVehicleId) ? '#0d6efd' : (v.status === 'idle' ? '#28a745' : '#dc3545');
+        L.circleMarker([v.lat, v.lon], { radius: 8, color, fillColor: color, fillOpacity: 0.9, weight: 2 })
+          .bindPopup(`${v.name}<br>${v.status}<br>${v.location_name}`)
+          .addTo(vehicleLayer);
+      });
+
+      if (trackedPickup !== null) {
+        const z = state.zones.find(x => x.id === trackedPickup);
+        if (z) {
+          L.marker([z.lat, z.lon]).bindPopup(`Your pickup: ${z.name}`).addTo(pickupLayer);
+        }
+      }
+    }
+
+    async function refreshState() {
+      const state = await (await fetch('/api/state')).json();
+      renderState(state);
+    }
+
+    async function refreshRequestStatus() {
+      if (activeRequestId === null) return;
+      const response = await fetch(`/api/request_status/${activeRequestId}`);
+      const body = await response.json();
+      if (!body.success) return;
+      const req = body.request;
+      const status = body.status;
+
+      const box = document.getElementById('requestStatusBox');
+      if (status === 'active') {
+        box.innerHTML = `
+          <div class="alert alert-info py-2">
+            Request #${req.id}<br>
+            Vehicle: ${req.vehicle_name}<br>
+            ETA: ${req.eta} min<br>
+            Pickup: ${req.pickup_name}
+          </div>`;
+      } else {
+        box.innerHTML = `
+          <div class="alert alert-success py-2">
+            Trip complete for request #${req.id}. Vehicle is now idle again.
+          </div>`;
+        trackedVehicleId = null;
+      }
+    }
+
+    document.getElementById('requestForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pickupZone = parseInt(document.getElementById('pickupZone').value, 10);
+      const passengerName = document.getElementById('passengerName').value || 'Passenger';
+      const response = await fetch('/api/request_ride', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ pickup_zone_id: pickupZone, passenger_name: passengerName })
+      });
+      const body = await response.json();
+      const box = document.getElementById('requestStatusBox');
+      if (!body.success) {
+        box.innerHTML = `<div class="alert alert-warning py-2">${body.message}</div>`;
+        return;
+      }
+      activeRequestId = body.request_id;
+      trackedVehicleId = body.vehicle_id;
+      trackedPickup = body.pickup_zone_id;
+      box.innerHTML = `
+        <div class="alert alert-info py-2">
+          Assigned ${body.vehicle_name}<br>
+          ETA: ${body.eta} min<br>
+          Pickup: ${body.pickup_name}
+        </div>`;
+      await refreshState();
+    });
+
+    refreshState();
+    setInterval(refreshState, 2000);
+    setInterval(refreshRequestStatus, 2000);
+  </script>
+</body>
+</html>
